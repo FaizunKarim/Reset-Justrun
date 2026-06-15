@@ -38,6 +38,13 @@ state: dict[str, Any] = {"last_result": None}
 background_task: asyncio.Task | None = None
 
 
+def _looks_like_reset_control(text: str | None) -> bool:
+    if not text:
+        return False
+    normalized = " ".join(text.lower().split())
+    return any(token in normalized for token in ["reset", "restart"])
+
+
 async def _try_click(page, selectors: list[str], timeout_ms: int = 5000) -> bool:
     for selector in selectors:
         try:
@@ -105,6 +112,10 @@ async def perform_reset() -> dict[str, Any]:
         'a:has-text("Reset Timer")',
         'button:has-text("Reset timer")',
         '[role="button"]:has-text("Reset Timer")',
+        'button:has-text("Reset")',
+        'a:has-text("Reset")',
+        '[role="button"]:has-text("Reset")',
+        'button',
     ]
     confirm_selectors = [
         'button:has-text("Confirm")',
@@ -115,18 +126,59 @@ async def perform_reset() -> dict[str, Any]:
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=settings.headless)
-        context = await browser.new_context()
+        context = await browser.new_context(
+            viewport={"width": 1280, "height": 900},
+            user_agent=(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/124.0.0.0 Safari/537.36"
+            ),
+            ignore_https_errors=True,
+        )
         page = await context.new_page()
         page.set_default_timeout(settings.browser_timeout_ms)
 
         try:
-            await page.goto(settings.app_url, wait_until="domcontentloaded")
+            await page.goto(
+                settings.app_url,
+                wait_until="domcontentloaded",
+                timeout=settings.browser_timeout_ms,
+            )
+            try:
+                await page.wait_for_load_state("load", timeout=10000)
+            except PlaywrightTimeoutError:
+                logger.warning("Halaman belum selesai load sepenuhnya, lanjutkan.")
+            await page.wait_for_timeout(5000)
             await _login_if_needed(page)
-            await page.goto(settings.app_url, wait_until="networkidle")
+            await page.goto(
+                settings.app_url,
+                wait_until="domcontentloaded",
+                timeout=settings.browser_timeout_ms,
+            )
+            try:
+                await page.wait_for_load_state("load", timeout=10000)
+            except PlaywrightTimeoutError:
+                logger.warning("Halaman belum selesai load setelah login, lanjutkan.")
+            await page.wait_for_timeout(3000)
 
-            clicked = await _try_click(page, reset_selectors, timeout_ms=7000)
+            clicked = False
+            for selector in reset_selectors:
+                try:
+                    locator = page.locator(selector).first
+                    count = await locator.count()
+                    if count == 0:
+                        continue
+                    await locator.wait_for(state="visible", timeout=7000)
+                    text = (await locator.inner_text()).strip()
+                    if _looks_like_reset_control(text):
+                        await locator.click(timeout=7000)
+                        clicked = True
+                        break
+                except Exception:
+                    continue
+
             if not clicked:
-                raise RuntimeError("Tombol `Reset Timer` tidak ditemukan.")
+                raise RuntimeError("Tombol reset tidak ditemukan.")
 
             await _try_click(page, confirm_selectors, timeout_ms=3000)
             await page.wait_for_timeout(2000)
