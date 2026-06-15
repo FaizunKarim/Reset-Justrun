@@ -45,6 +45,13 @@ def _looks_like_reset_control(text: str | None) -> bool:
     return any(token in normalized for token in ["reset", "restart"])
 
 
+def _looks_like_login_submit(text: str | None) -> bool:
+    if not text:
+        return False
+    normalized = " ".join(text.lower().split())
+    return any(token in normalized for token in ["login", "log in", "sign in", "continue", "signin", "id_signin"])
+
+
 async def _try_click(page, selectors: list[str], timeout_ms: int = 5000) -> bool:
     for selector in selectors:
         try:
@@ -73,7 +80,10 @@ async def _login_if_needed(page) -> None:
         'button:has-text("Login")',
         'button:has-text("Log in")',
         'button:has-text("Sign in")',
+        'button:has-text("Sign In")',
         'button:has-text("Continue")',
+        'button:has-text("ID_SignIn")',
+        'button[type="submit"]',
         'input[type="submit"]',
     ]
 
@@ -94,7 +104,22 @@ async def _login_if_needed(page) -> None:
     else:
         raise RuntimeError("Kolom password tidak ditemukan pada halaman login.")
 
-    clicked = await _try_click(page, submit_selectors, timeout_ms=7000)
+    clicked = False
+    for selector in submit_selectors:
+        try:
+            locator = page.locator(selector).first
+            count = await locator.count()
+            if count == 0:
+                continue
+            await locator.wait_for(state="visible", timeout=7000)
+            text = (await locator.inner_text()).strip()
+            if _looks_like_login_submit(text) or selector == 'button[type="submit"]':
+                await locator.click(timeout=7000)
+                clicked = True
+                break
+        except Exception:
+            continue
+
     if not clicked:
         raise RuntimeError("Tombol login tidak ditemukan.")
 
