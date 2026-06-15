@@ -1,3 +1,11 @@
+---
+title: Reset Justrunmyapp
+emoji: 📊
+colorFrom: indigo
+colorTo: green
+sdk: docker
+pinned: false
+---
 # JustRunMyApp Reset Bot
 
 Service ini login ke dashboard `JustRunMy.App` lalu menekan tombol `Reset Timer` memakai Playwright.
