@@ -116,6 +116,8 @@ async def perform_reset() -> dict[str, Any]:
         'a:has-text("Reset")',
         '[role="button"]:has-text("Reset")',
         'button',
+        'a',
+        '[role="button"]',
     ]
     confirm_selectors = [
         'button:has-text("Confirm")',
@@ -162,23 +164,38 @@ async def perform_reset() -> dict[str, Any]:
             await page.wait_for_timeout(3000)
 
             clicked = False
+            seen_texts: list[str] = []
             for selector in reset_selectors:
                 try:
-                    locator = page.locator(selector).first
+                    locator = page.locator(selector)
                     count = await locator.count()
                     if count == 0:
                         continue
-                    await locator.wait_for(state="visible", timeout=7000)
-                    text = (await locator.inner_text()).strip()
-                    if _looks_like_reset_control(text):
-                        await locator.click(timeout=7000)
-                        clicked = True
+                    for index in range(min(count, 20)):
+                        candidate = locator.nth(index)
+                        try:
+                            if not await candidate.is_visible():
+                                continue
+                            text = (await candidate.inner_text()).strip()
+                            if text:
+                                seen_texts.append(text)
+                            if _looks_like_reset_control(text):
+                                await candidate.scroll_into_view_if_needed()
+                                await candidate.click(timeout=7000)
+                                clicked = True
+                                break
+                        except Exception:
+                            continue
+                    if clicked:
                         break
                 except Exception:
                     continue
 
             if not clicked:
-                raise RuntimeError("Tombol reset tidak ditemukan.")
+                raise RuntimeError(
+                    "Tombol reset tidak ditemukan. Elemen terlihat: "
+                    + ", ".join(seen_texts[:10])
+                )
 
             await _try_click(page, confirm_selectors, timeout_ms=3000)
             await page.wait_for_timeout(2000)
